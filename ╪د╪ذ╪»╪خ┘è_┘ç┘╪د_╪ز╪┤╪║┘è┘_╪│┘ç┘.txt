@@ -1,0 +1,17 @@
+مِسبار — نسخة Gemini مع تشخيص أسباب الفشل
+
+1) افتحي هذا المجلد نفسه داخل VS Code (الذي فيه app.py).
+2) افتحي ملف .env واكتبي مفتاح Gemini جديدًا عند GEMINI_API_KEY= واحفظيه. لا تشاركي المفتاح.
+3) في Terminal اكتبي:
+   python -m pip install -r requirements.txt
+   python app.py
+4) افتحي http://127.0.0.1:5000/shop
+5) إذا كان المنفذ 5000 مشغولًا، أوقفي الخادم القديم ثم شغلي:
+   python -c "from dotenv import load_dotenv; load_dotenv('.env',override=True); import app; app.app.run(port=5056)"
+   وافتحي http://127.0.0.1:5056/shop
+6) تأكدي أن /api/ai/status يعرض Google Gemini API، ثم اضغطي عادي — مقارنة.
+7) إذا ظهر رد احتياطي، افتحي /api/ai/diagnostics على نفس المنفذ؛ ستعرض رمز المشكلة دون المفتاح.
+
+ملاحظات: real_llm_ready=true تعني وجود المفتاح فقط، وليس ضمان نجاح Gemini.
+إذا ظهر HTTP 404 قد يكون النموذج غير متاح لمشروعك؛ افحصي نماذج حسابك في Google AI Studio.
+لا ترفعي .env إلى GitHub، ولا تضعي المفتاح في ZIP.
