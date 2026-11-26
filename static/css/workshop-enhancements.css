@@ -1,0 +1,15 @@
+/* Workshop 03 — premium integrated journey */
+.workshop-box{margin-top:28px;padding:22px;border:1px solid rgba(190,219,255,.25);background:rgba(255,255,255,.07);border-radius:22px;color:white;position:relative;z-index:2}
+.workshop-box b{font-size:16px}.workshop-box small{display:block;margin-top:4px;color:#c9dff7}.workshop-buttons{display:flex;gap:10px;flex-wrap:wrap;margin:17px 0}.workshop-buttons button{border:1px solid #77a4d0;background:#123d6a;border-radius:12px;padding:10px 18px;color:white;font-family:inherit;cursor:pointer;font-weight:800}.workshop-buttons button:hover{background:#1973ab}.workshop-box p{margin:0;color:#d5ebff}
+.ai-mode{display:block;color:#0563af;font-weight:800;font-size:10px;margin:7px 0 12px}.assistant-context{margin:12px 0;padding:8px;border-radius:10px;background:#eef7ff}
+.comparison-dialog[hidden]{display:none!important}.comparison-dialog{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(4,22,50,.65);z-index:9000;padding:16px;backdrop-filter:blur(6px)}.comparison-card{position:relative;background:linear-gradient(155deg,#fff,#f0f7ff);border:1px solid #d9e7f6;border-radius:27px;width:min(740px,96vw);padding:34px;max-height:88vh;overflow:auto;box-shadow:0 24px 85px #001f4a50}.comparison-card h2{font-size:25px;font-weight:900}.comparison-card p{color:#66778c}.comparison-card>.icon-btn{position:absolute;left:23px;top:20px}.comparison-table{border-collapse:collapse;margin:20px 0;width:100%;text-align:right}.comparison-table td,.comparison-table th{padding:12px;border-bottom:1px solid #d9e5f2;font-size:13px}.comparison-table th{background:#e6f2ff}.compare-choice{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:20px 0}.compare-choice button{background:#e3f1ff;color:#06488e;border:1px solid #c5dcf6;border-radius:12px;font-family:inherit;font-weight:800;padding:10px;cursor:pointer}#compareRecommendation{font-weight:800;background:#e8f8ef;color:#145c42;border-radius:14px;padding:14px;margin:16px 0}
+@media(max-width:600px){.comparison-card{padding:20px}.comparison-table td,.comparison-table th{font-size:11px;padding:6px}}
+
+/* Original MISBAR design fidelity for workshop additions */
+.workshop-box{background:linear-gradient(120deg,#103a75,#0b6257);border:1px solid rgba(255,255,255,.2);box-shadow:0 16px 40px rgba(17,59,105,.1)}
+.workshop-buttons button{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4)}
+.workshop-buttons button:hover{background:rgba(255,255,255,.22)}
+.ai-mode{font-weight:700;color:#075cab}
+.comparison-card{background:#fff;border-color:#e2eaf3}
+.comparison-card h2{color:#173b65}
+@media(max-width:650px){.workshop-buttons button{flex:1 1 140px}}
