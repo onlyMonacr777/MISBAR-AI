@@ -4,10 +4,13 @@ import json
 import uuid
 import sqlite3
 import threading
+import secrets
 from datetime import datetime, timezone, timedelta
 from collections import Counter
-from flask import Flask, render_template, request, jsonify, g
+from flask import Flask, render_template, request, jsonify, g, session, redirect, url_for, abort, flash
 from pathlib import Path
+from werkzeug.security import generate_password_hash, check_password_hash
+from urllib.request import urlopen
 from dotenv import load_dotenv
 
 # Load .env from this project's directory, independent of where the terminal starts.
@@ -19,6 +22,57 @@ from persuasion import generate, status, fallback, diagnostic_status
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.getenv('MISBAR_DB') or os.path.join(BASE, 'misbar.sqlite3')
 app = Flask(__name__)
+app.secret_key = os.getenv("MISBAR_SESSION_SECRET") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("MISBAR_HTTPS", "0") == "1"
+
+def _local_demo_login():
+    """Only allow the published demo password on loopback (local presentation)."""
+    return request.host.split(":", 1)[0] in ("127.0.0.1", "localhost")
+
+
+def _demo_store_origin():
+    return os.getenv('VOLT_PUBLIC_URL','http://127.0.0.1:5057').rstrip('/')
+
+def _supported_demo():
+    return _local_demo_login() or os.getenv('MISBAR_PUBLISHED_DEMO') == '1'
+
+def _public_store_ready_url():
+    return _demo_store_origin() + '/misbar-ready'
+
+def misbar_is_admin():
+    return bool(session.get("misbar_admin")) and (
+        _local_demo_login() or bool(os.getenv("MISBAR_ADMIN_PASSWORD"))
+    )
+
+@app.before_request
+def protect_private_misbar_routes():
+    protected = request.path in ("/dashboard", "/connect", "/api/analytics", "/api/demo/scenario", "/api/demo/reset", "/api/platform/stores")
+    if protected and not misbar_is_admin():
+        if request.path.startswith("/api/"):
+            return jsonify(error="admin_auth_required"), 403
+        return redirect(url_for("misbar_admin_login", next="/dashboard"))
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def misbar_admin_login():
+    if request.method == "POST":
+        supplied = request.form.get("password", "")
+        # The judging/demo password is intentionally displayed on the login page
+        # ONLY for local access. On deployed hosts, use a strong environment secret.
+        expected = "2027" if _local_demo_login() else os.getenv("MISBAR_ADMIN_PASSWORD", "")
+        if expected and secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+            session.clear()
+            session["misbar_admin"] = True
+            return redirect("/dashboard")
+        error = "كلمة مرور مسؤول مِسبار غير صحيحة أو لم تُضبط بعد."
+    else:
+        error = ""
+    return render_template("admin_login.html", error=error, show_demo_password=_local_demo_login())
+
+@app.post("/admin/logout")
+def misbar_admin_logout():
+    session.clear()
+    return redirect("/")
 app.json.ensure_ascii = False
 app.config['JSON_AS_ASCII'] = False
 app.config['MAX_CONTENT_LENGTH'] = 12000
@@ -190,6 +244,16 @@ def checkout():
         order_id=cur.lastrowid
     return jsonify(ok=True,order_id=f'MB-{order_id:05}',total=total)
 
+@app.get('/api/platform/stores')
+def platform_stores():
+    """Admin platform overview: metadata only, never another store's visitor statistics."""
+    with connect() as db:
+        rows=db.execute('SELECT site_id,origin,activated FROM connected_sites ORDER BY created DESC').fetchall()
+    stores=[{'id':r['site_id'],'name':'ڤولت موبايل (متجر الاختبار)' if r['site_id']=='misbar-lab-store' else 'متجر متصل',
+             'url':r['origin'],'active':bool(r['activated']),'mode':'تكامل اختبار مصرح به'} for r in rows]
+    return jsonify(ok=True,registered=len(stores),connected=sum(x['active'] for x in stores),stores=stores,
+        note='حالات الربط فقط؛ نتائج وسلوك زوار كل متجر متاحة لمالكه ولا تظهر لإدارة مِسبار.')
+
 @app.get('/api/analytics')
 def analytics():
     include_demo=request.args.get('demo','1')!='0'
@@ -303,9 +367,210 @@ def seed_demo(db):
             db.execute('UPDATE sessions SET converted=1,total=? WHERE id=?',(amount,sid))
 
 init_db()
+from integration import attach as attach_integration
+attach_integration(app, DB)
 with lock, connect() as db:
     if db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]==0: seed_demo(db)
 
+# Merchant portal: independent login from MISBAR operator. No access to other merchants' analytics.
+# Demo-only pairing code is visible only on localhost. A real store requires platform authorization.
+from functools import wraps
+from urllib.error import URLError
+from integration import DEMO_SITE, DEMO_URLS, db_connect as bridge_db_connect
+
+# Never use a shared/public demo code as a proof of ownership.
+
+def merchant_db():
+    return connect()
+
+def merchant_identity():
+    uid=session.get('merchant_id')
+    if not isinstance(uid,int):return None
+    with merchant_db() as db:
+        return db.execute('SELECT id,name,email FROM merchant_accounts WHERE id=?',(uid,)).fetchone()
+
+def merchant_only(fn):
+    @wraps(fn)
+    def wrapped(*a,**k):
+        if not merchant_identity():return redirect('/merchant/login')
+        return fn(*a,**k)
+    return wrapped
+
+def merchant_csrf():
+    if 'merchant_csrf' not in session:session['merchant_csrf']=secrets.token_urlsafe(30)
+    return session['merchant_csrf']
+
+def valid_merchant_post():
+    token=request.form.get('csrf','')
+    return bool(token) and secrets.compare_digest(token,session.get('merchant_csrf',''))
+
+with merchant_db() as _mdb:
+    _mdb.executescript('''
+    CREATE TABLE IF NOT EXISTS merchant_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,created TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS merchant_sites (site_id TEXT PRIMARY KEY,
+        merchant_id INTEGER NOT NULL REFERENCES merchant_accounts(id),linked TEXT NOT NULL);
+    ''')
+
+@app.get('/access')
+def access_choice():
+    return render_template('portal_access.html')
+
+@app.route('/merchant/register',methods=['GET','POST'])
+def merchant_register():
+    if merchant_identity():return redirect('/merchant/dashboard')
+    error=''
+    if request.method=='POST':
+        name=request.form.get('name','').strip()[:80]
+        email=request.form.get('email','').strip().lower()[:140]
+        password=request.form.get('password','')
+        if len(name)<2 or '@' not in email or len(password)<8:
+            error='اكتبي اسمًا صحيحًا وبريدًا إلكترونيًا وكلمة مرور لا تقل عن 8 أحرف.'
+        else:
+            try:
+                with merchant_db() as db:
+                    cur=db.execute('INSERT INTO merchant_accounts(name,email,password_hash,created) VALUES(?,?,?,?)',(name,email,generate_password_hash(password),now()))
+                    uid=cur.lastrowid
+                session.clear();session['merchant_id']=uid
+                return redirect('/merchant/dashboard')
+            except sqlite3.IntegrityError:
+                error='هذا البريد مسجل بالفعل. استخدمي تسجيل الدخول.'
+    return render_template('portal_auth.html',register=True,error=error)
+
+@app.route('/merchant/login',methods=['GET','POST'])
+def merchant_login():
+    if merchant_identity():return redirect('/merchant/dashboard')
+    error=''
+    if request.method=='POST':
+        email=request.form.get('email','').strip().lower()
+        supplied=request.form.get('password','')
+        with merchant_db() as db:
+            account=db.execute('SELECT id,password_hash FROM merchant_accounts WHERE email=?',(email,)).fetchone()
+        if account and check_password_hash(account['password_hash'],supplied):
+            session.clear();session['merchant_id']=account['id']
+            return redirect('/merchant/dashboard')
+        error='البريد أو كلمة المرور غير صحيحة.'
+    return render_template('portal_auth.html',register=False,error=error)
+
+@app.post('/merchant/logout')
+@merchant_only
+def merchant_logout():
+    if not valid_merchant_post():abort(403)
+    session.clear();return redirect('/access')
+
+def merchant_site():
+    with merchant_db() as db:
+        return db.execute('SELECT site_id FROM merchant_sites WHERE merchant_id=?',(session['merchant_id'],)).fetchone()
+
+@app.get('/merchant/dashboard')
+@merchant_only
+def merchant_dashboard():
+    owner=merchant_identity(); claimed=merchant_site()
+    active=False;url=_demo_store_origin();stats=None
+    if claimed:
+        with bridge_db_connect() as db:
+            row=db.execute('SELECT activated,origin FROM connected_sites WHERE site_id=?',(claimed['site_id'],)).fetchone()
+            if row: active=bool(row['activated']);url=row['origin']
+    return render_template('merchant_dashboard.html',user=owner,claimed=claimed,active=active,
+           store_url=url,csrf=merchant_csrf(),demo=_supported_demo(),error=request.args.get('error',''),connected=request.args.get('connected')=='1')
+
+@app.post('/merchant/claim')
+@merchant_only
+def merchant_claim():
+    if not valid_merchant_post():abort(403)
+    if not _supported_demo():return redirect('/merchant/dashboard?error=ربط ڤولت التجريبي غير مفعل في هذه البيئة')
+    origin=request.form.get('store_url','').strip().rstrip('/')
+    claim=request.form.get('claim_code','')
+    if origin not in (DEMO_URLS | {_demo_store_origin()}):
+        return redirect('/merchant/dashboard?error=رابط متجر غير مدعوم؛ استخدمي عنوان ڤولت المسجّل')
+    # Reject an already claimed store BEFORE consuming its one-time code.
+    with merchant_db() as db:
+        prior=db.execute('SELECT merchant_id FROM merchant_sites WHERE site_id=?',(DEMO_SITE,)).fetchone()
+    if prior and prior['merchant_id']!=session['merchant_id']:
+        return redirect('/merchant/dashboard?error=هذا المتجر مرتبط بحساب تاجر آخر')
+    if not isinstance(claim,str) or not 20<=len(claim)<=128:
+        return redirect('/merchant/dashboard?error=أنشئي رمزًا مؤقتًا من لوحة مالك ڤولت أولًا')
+    # Check the approved store BEFORE consuming the one-time proof.
+    # A failed readiness check must never burn a valid ownership token.
+    try:
+        with urlopen(_public_store_ready_url(), timeout=5) as resp:
+            ready=json.load(resp)
+        if ready.get('site') != DEMO_SITE or ready.get('ready') is not True:
+            raise ValueError('store not ready')
+    except Exception:
+        return redirect('/merchant/dashboard?error=متجر ڤولت غير متاح حاليًا. شغّلي خادمه وأعيدي المحاولة بنفس الرمز قبل انتهاء صلاحيته')
+
+    # Verify a time-limited, one-use owner-issued proof over the allowlisted server endpoint.
+    from urllib.request import Request
+    from integration import lab_key
+    payload=json.dumps({'site':DEMO_SITE,'code':claim}).encode('utf-8')
+    req=Request(_demo_store_origin()+'/api/misbar/verify-ownership',data=payload,
+          headers={'Content-Type':'application/json','X-Misbar-Lab-Key':lab_key()},method='POST')
+    try:
+        with urlopen(req,timeout=5) as upstream:
+            proof=json.load(upstream)
+        if proof.get('verified') is not True or proof.get('site')!=DEMO_SITE:
+            raise ValueError('verification failed')
+    except Exception:
+        return redirect('/merchant/dashboard?error=لم يُقبل رمز الملكية؛ أنشئي رمزًا جديدًا من حساب مالك ڤولت وتأكدي أن مفتاح الاتصال متطابق في الخادمين')
+
+    # One-step verified claim + activation. Do not mix other merchants' data.
+    # The site has a unique primary key: competing merchant claims cannot override it.
+    with merchant_db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('INSERT OR IGNORE INTO merchant_sites(site_id,merchant_id,linked) VALUES(?,?,?)',
+                   (DEMO_SITE,session['merchant_id'],now()))
+        row=db.execute('SELECT merchant_id FROM merchant_sites WHERE site_id=?',(DEMO_SITE,)).fetchone()
+        if not row or row['merchant_id'] != session['merchant_id']:
+            db.rollback()
+            return redirect('/merchant/dashboard?error=المتجر مرتبط بحساب تاجر آخر')
+        db.execute('UPDATE connected_sites SET activated=1 WHERE site_id=?',(DEMO_SITE,))
+    return redirect('/merchant/dashboard?connected=1')
+
+@app.post('/merchant/activation')
+@merchant_only
+def merchant_activation():
+    if not valid_merchant_post():abort(403)
+    site=merchant_site()
+    if not site:return redirect('/merchant/dashboard?error=يجب ربط متجرك أولًا')
+    action=request.form.get('action')
+    if action not in ('activate','deactivate'):abort(400)
+    # Demonstration has a single allowlisted store; never fetch arbitrary user URLs.
+    if action=='activate':
+        try:
+            with urlopen(_public_store_ready_url(),timeout=8) as resp:
+                ready=json.load(resp)
+            if ready.get('site')!=DEMO_SITE or ready.get('ready') is not True:raise ValueError('wrong store')
+        except Exception:
+            return redirect('/merchant/dashboard?error=تعذّر الوصول إلى متجر ڤولت. تأكدي أنه منشور وجاهز ثم أعيدي التفعيل')
+    with bridge_db_connect() as db:
+        db.execute('UPDATE connected_sites SET activated=? WHERE site_id=?',(int(action=='activate'),site['site_id']))
+    return redirect('/merchant/dashboard')
+
+
+
+# V17: Owner-initiated reset for a controlled judging rehearsal ONLY.
+# Never exposed to arbitrary merchants and never enabled on public hosts by default.
+@app.post('/api/internal/demo/reset-volt-link')
+def reset_volt_demo_link():
+    from integration import authorized_owner_server
+    if not authorized_owner_server():
+        return jsonify(error='unauthorized'), 403
+    if not (_local_demo_login() or os.getenv('MISBAR_ENABLE_DEMO_RESET') == '1'):
+        return jsonify(error='demo reset disabled on this host'), 403
+    payload=request.get_json(silent=True) or {}
+    if payload.get('site') != DEMO_SITE or payload.get('confirmation') != 'RESET_VOLT_DEMO_LINK':
+        return jsonify(error='invalid reset request'), 400
+    # Single DB transaction: remove association and disable demo bridge together.
+    # Keep merchant accounts, Nova statistics, Volt orders, and behavioral history.
+    with merchant_db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DELETE FROM merchant_sites WHERE site_id=?', (DEMO_SITE,))
+        db.execute('UPDATE connected_sites SET activated=0 WHERE site_id=?', (DEMO_SITE,))
+    return jsonify(ok=True, site=DEMO_SITE, activated=False, linked=False,
+                   note='تمت إعادة ضبط ربط ڤولت التجريبي دون حذف الحسابات والإحصاءات')
+
+
 if __name__=='__main__':
-    print('\nMISBAR | مسبار — افتحي: http://127.0.0.1:5000\n')
+    print(f'\nMISBAR | مركز التاجر — افتحي: http://127.0.0.1:{os.getenv("PORT","5000")}/dashboard#store-connection\n')
     app.run(debug=os.getenv('MISBAR_DEBUG')=='1',host='127.0.0.1',port=int(os.getenv('PORT','5000')))

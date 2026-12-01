@@ -1,12 +1,41 @@
 services:
   - type: web
-    name: misbar-hackathon-demo
+    name: misbar-final-demo
     runtime: python
     plan: free
+    rootDir: .
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn --bind 0.0.0.0:$PORT app:app
     envVars:
-      - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+      - key: MISBAR_PUBLISHED_DEMO
+        value: "1"
+      - key: MISBAR_HTTPS
+        value: "1"
+      - key: MISBAR_SESSION_SECRET
+        generateValue: true
+      - key: MISBAR_LAB_KEY
+        sync: false
+      - key: MISBAR_ADMIN_PASSWORD
+        sync: false
       - key: GEMINI_API_KEY
+        sync: false
+      - key: VOLT_PUBLIC_URL
+        sync: false
+  - type: web
+    name: volt-mobile-demo
+    runtime: python
+    plan: free
+    rootDir: .
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT demo_store.app:app
+    envVars:
+      - key: VOLT_PUBLISHED_DEMO
+        value: "1"
+      - key: VOLT_SECRET_KEY
+        generateValue: true
+      - key: MISBAR_LAB_KEY
+        sync: false
+      - key: MISBAR_API_BASE
+        sync: false
+      - key: VOLT_OWNER_INVITE_CODE
         sync: false

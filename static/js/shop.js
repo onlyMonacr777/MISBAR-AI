@@ -61,14 +61,6 @@
     $('compareRecommendation').textContent='اختاري أولويتك لعرض اقتراح مناسب.';$('comparePanel').hidden=false;
   }
   function closeCompare(){$('comparePanel').hidden=true}
-  async function testScenario(type){const box=$('workshopResult');box.textContent='يتم اختبار السيناريو…';
-    try{const r=await M.post('/api/demo/scenario',{scenario:type});
-      if(!r?.ok)throw Error(r?.error||'خطأ في استجابة الخادم');
-      box.textContent='السيناريو: '+r.scenario_label+' — '+r.explanation+' | نتيجة الاختبار: '+(r.passed?'نجاح ✓':'تحتاج مراجعة');
-      if(r.intervention)showAssist(r.intervention);
-    }catch(e){box.textContent='تعذر تنفيذ الاختبار. تأكدي من تشغيل الخادم ثم أعيدي المحاولة.'}
-  }
-  document.querySelectorAll('[data-test]').forEach(b=>b.addEventListener('click',()=>testScenario(b.dataset.test)));
   $('closeCompare').addEventListener('click',closeCompare);$('closeCompareBottom').addEventListener('click',closeCompare);
   document.querySelectorAll('[data-priority]').forEach(b=>b.addEventListener('click',()=>{const a=lookup.p1,alt=lookup.p2;
     $('compareRecommendation').textContent=b.dataset.priority==='battery'?`${a.name} توفر 35 ساعة مقابل 24 ساعة في ${alt.name}، لكنها أغلى. الاختيار لك.`:`${alt.name} أقل سعرًا (${M.money(alt.price)} مقابل ${M.money(a.price)}). راجعي الفرق في المواصفات قبل القرار.`;

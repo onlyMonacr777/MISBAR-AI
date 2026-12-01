@@ -7,4 +7,27 @@ function sessions(arr){$('sessionsTable').innerHTML=arr.length?arr.map(s=>`<tr><
 function timeline(arr){$('timeline').innerHTML=arr.length?arr.slice(0,18).map(e=>`<div class="timeline-item"><span class="timeline-circle">${e.event==='إكمال طلب'?'✓':'◉'}</span><div class="timeline-description"><b>${M.escape(e.event)} ${e.demo?'<span class="tag tag-demo">محاكاة</span>':''}</b><small>الجلسة #${M.escape(e.session)} ${e.product?'• '+M.escape(e.product):''}</small></div><span class="timeline-time">${shortTime(e.time)}</span></div>`).join(''):'<div class="empty-chart">لا توجد أحداث بعد</div>'}
 async function fetchData(){if(fetching)return;fetching=true;try{const res=await fetch('/api/analytics?demo='+($('demoToggle').checked?'1':'0'),{cache:'no-store'});if(!res.ok)throw Error('Network');const d=await res.json();$('metricVisitors').textContent=d.stats.visitors;$('metricHesitant').textContent=d.stats.hesitant;$('metricInterventions').textContent=d.stats.interventions;$('metricOrders').textContent=d.stats.orders;$('metricRevenue').textContent=M.money(d.stats.revenue);$('metricAssisted').textContent=d.stats.assisted_orders;$('metricConversion').textContent=d.stats.conversion+'%';$('aiStatusNotice').textContent='وضع المحرك: '+(d.ai_mode==='llm'?'النموذج اللغوي مهيأ — تُفحص نتيجة كل رسالة على حدة':'قواعد سلوكية فقط — لم يُفعّل النموذج اللغوي');$('demoNotice').style.display=$('demoToggle').checked?'':'none';chart(d.trend);reasons(d.reasons);sessions(d.sessions);timeline(d.timeline)}catch(e){M.toast('تعذر تحميل بيانات اللوحة.')}finally{fetching=false}}
 $('demoToggle').addEventListener('change',fetchData);$('refreshBtn').addEventListener('click',()=>{fetchData();M.toast('تم طلب تحديث البيانات')});fetchData();setInterval(fetchData,8000);
+async function fetchStores(){
+ const container=$('storesList');
+ try{
+  const response=await fetch('/api/platform/stores',{cache:'no-store',credentials:'same-origin'});
+  if(!response.ok)throw Error('status');
+  const data=await response.json();
+  $('storesRegistered').textContent=data.registered;
+  $('storesConnected').textContent=data.connected;
+  container.replaceChildren();
+  if(!data.stores.length){container.textContent='لم يُسجَّل أي متجر في التكامل بعد.';return;}
+  for(const site of data.stores){
+   const item=document.createElement('div');item.className='platform-store-entry';
+   const info=document.createElement('div');
+   const title=document.createElement('b');title.textContent=site.name;
+   const detail=document.createElement('small');detail.textContent=site.url;
+   info.append(title,detail);
+   const state=document.createElement('span');state.className='platform-store-state'+(site.active?' on':'');state.textContent=site.active?'● متصل ومفعّل':'○ غير مفعّل';
+   item.append(info,state);container.append(item);
+  }
+ }catch(e){container.textContent='تعذر قراءة حالات المتاجر. أعيدي تحميل الصفحة.'}
+}
+$('refreshStoresBtn').addEventListener('click',fetchStores);
+fetchStores();setInterval(fetchStores,12000);
 })();
