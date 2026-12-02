@@ -120,7 +120,7 @@ def register():
                 session.clear();session['uid']=uid;session['csrf']=secrets.token_urlsafe(32)
                 return redirect(url_for('owner_panel') if role=='owner' else url_for('shop'))
             except sqlite3.IntegrityError:flash('هذا البريد مسجل مسبقًا.','error')
-    return render_template('auth.html',mode='register',owner_demo_code=OWNER_CODE if request.host.split(':')[0] in ('localhost','127.0.0.1') else None)
+    return render_template('auth.html',mode='register',owner_demo_code=OWNER_CODE if (request.host.split(':')[0] in ('localhost','127.0.0.1') or (os.getenv('VOLT_SHOW_DEMO_CREDENTIALS') == '1' and len(OWNER_CODE)>=16 and bool(os.getenv('VOLT_OWNER_INVITE_CODE')))) else None)
 
 @app.route('/login',methods=['GET','POST'])
 def login():

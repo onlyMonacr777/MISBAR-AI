@@ -26,6 +26,11 @@ app.secret_key = os.getenv("MISBAR_SESSION_SECRET") or secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 app.config["SESSION_COOKIE_SECURE"] = os.getenv("MISBAR_HTTPS", "0") == "1"
 
+def _judging_credentials_visible():
+    """Expose demo login hint only when explicitly opted-in and it matches the actual admin password."""
+    return (os.getenv("MISBAR_PUBLISHED_DEMO") == "1"
+            and os.getenv("MISBAR_ADMIN_PASSWORD") == "2027")
+
 def _local_demo_login():
     """Only allow the published demo password on loopback (local presentation)."""
     return request.host.split(":", 1)[0] in ("127.0.0.1", "localhost")
@@ -67,7 +72,7 @@ def misbar_admin_login():
         error = "كلمة مرور مسؤول مِسبار غير صحيحة أو لم تُضبط بعد."
     else:
         error = ""
-    return render_template("admin_login.html", error=error, show_demo_password=_local_demo_login())
+    return render_template("admin_login.html", error=error, show_demo_password=(_local_demo_login() or _judging_credentials_visible()))
 
 @app.post("/admin/logout")
 def misbar_admin_logout():

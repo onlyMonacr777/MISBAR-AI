@@ -5,3 +5,5 @@
 /* A discreet demo-only invitation hint. */
 .owner-demo-hint{display:flex;align-items:center;gap:10px;margin:12px 0 16px;padding:11px 14px;background:linear-gradient(110deg,#edf9f6,#f4f8fd);border:1px solid #cbe9e2;border-radius:13px;color:#17665a;font-size:13px;line-height:1.8;font-weight:600}
 .owner-demo-hint strong{font-family:inherit;letter-spacing:.3px;color:#123d62;direction:ltr;display:inline-block}
+
+.demo-password-help{background:#f2f7fb;color:#526d83;border-radius:10px;padding:10px 12px;margin:9px 0 8px;font-size:12px;line-height:1.9}
