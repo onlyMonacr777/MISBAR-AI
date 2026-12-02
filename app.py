@@ -576,6 +576,12 @@ def reset_volt_demo_link():
                    note='تمت إعادة ضبط ربط ڤولت التجريبي دون حذف الحسابات والإحصاءات')
 
 
+# Additional, independently verified external stores. Volt's controlled demo stays intact.
+from external_stores import bp as external_bp, init as init_external_stores, configure as configure_external_stores
+configure_external_stores(connect)
+init_external_stores()
+app.register_blueprint(external_bp)
+
 if __name__=='__main__':
     print(f'\nMISBAR | مركز التاجر — افتحي: http://127.0.0.1:{os.getenv("PORT","5000")}/dashboard#store-connection\n')
     app.run(debug=os.getenv('MISBAR_DEBUG')=='1',host='127.0.0.1',port=int(os.getenv('PORT','5000')))
