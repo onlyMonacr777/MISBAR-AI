@@ -55,10 +55,26 @@ def init_db():
         ''')
 init_db()
 
+def _local_demo():
+    return os.getenv('VOLT_DEMO_NO_LOGIN', '1') == '1' or request.host.split(':',1)[0] in ('localhost','127.0.0.1')
+
 @app.before_request
 def user_context():
     g.user=None
     uid=session.get('uid')
+    if not isinstance(uid,int) and _local_demo():
+        # The hackathon companion store opens directly in its demo-owner view.
+        with db() as c:
+            row=c.execute("SELECT id FROM accounts WHERE email='demo-owner@volt.local'").fetchone()
+            if row:
+                uid=row['id']
+            else:
+                cur=c.execute(
+                    'INSERT INTO accounts(name,email,password_hash,role,created) VALUES(?,?,?,?,?)',
+                    ('مالك متجر التجربة','demo-owner@volt.local',generate_password_hash(secrets.token_urlsafe(32)),'owner',time.time())
+                )
+                uid=cur.lastrowid
+        session['uid']=uid
     if isinstance(uid,int):
         with db() as c:g.user=c.execute('SELECT id,name,email,role FROM accounts WHERE id=?',(uid,)).fetchone()
     if 'csrf' not in session:session['csrf']=secrets.token_urlsafe(32)
@@ -98,6 +114,7 @@ def product(product_id):
 
 @app.route('/register',methods=['GET','POST'])
 def register():
+    return redirect(url_for('owner_panel'))
     if g.user:return redirect(url_for('owner_panel') if g.user['role']=='owner' else url_for('shop'))
     if request.method=='POST':
         csrf_check()
@@ -120,10 +137,11 @@ def register():
                 session.clear();session['uid']=uid;session['csrf']=secrets.token_urlsafe(32)
                 return redirect(url_for('owner_panel') if role=='owner' else url_for('shop'))
             except sqlite3.IntegrityError:flash('هذا البريد مسجل مسبقًا.','error')
-    return render_template('auth.html',mode='register',owner_demo_code=OWNER_CODE if (request.host.split(':')[0] in ('localhost','127.0.0.1') or (os.getenv('VOLT_SHOW_DEMO_CREDENTIALS') == '1' and len(OWNER_CODE)>=16 and bool(os.getenv('VOLT_OWNER_INVITE_CODE')))) else None)
+    return render_template('auth.html',mode='register',owner_demo_code=OWNER_CODE if request.host.split(':')[0] in ('localhost','127.0.0.1') else None)
 
 @app.route('/login',methods=['GET','POST'])
 def login():
+    return redirect(url_for('owner_panel'))
     if g.user:return redirect(url_for('owner_panel') if g.user['role']=='owner' else url_for('shop'))
     if request.method=='POST':
         csrf_check()
@@ -138,6 +156,7 @@ def login():
 
 @app.post('/logout')
 def logout():
+    return redirect(url_for('owner_panel'))
     csrf_check();session.clear();return redirect(url_for('shop'))
 
 @app.get('/owner')
@@ -165,7 +184,6 @@ def owner_misbar_activation():
     return jsonify(error='يتم الربط والتفعيل حصريًا من حساب التاجر في مِسبار؛ وتظهر النتائج هنا داخل لوحة مالك ڤولت'),403
 
 @app.post('/api/orders/demo')
-@requires('customer')
 def demo_order():
     csrf_check()
     data=request.get_json(silent=True) or {}
@@ -173,7 +191,16 @@ def demo_order():
     if not isinstance(items,list) or not 1<=len(items)<=20 or not all(type(x)==str and x in CATALOG for x in items):return jsonify(error='سلة غير صالحة'),400
     total=sum(CATALOG[x]['price'] for x in items)
     with db() as c:
-        cur=c.execute('INSERT INTO orders(customer_id,items,total,created) VALUES(?,?,?,?)',(g.user['id'],json.dumps(items),total,time.time()))
+        guest=c.execute("SELECT id FROM accounts WHERE email='demo-customer@volt.local'").fetchone()
+        if guest:
+            customer_id=guest['id']
+        else:
+            cur_guest=c.execute(
+                'INSERT INTO accounts(name,email,password_hash,role,created) VALUES(?,?,?,?,?)',
+                ('زائر المتجر التجريبي','demo-customer@volt.local',generate_password_hash(secrets.token_urlsafe(32)),'customer',time.time())
+            )
+            customer_id=cur_guest.lastrowid
+        cur=c.execute('INSERT INTO orders(customer_id,items,total,created) VALUES(?,?,?,?)',(customer_id,json.dumps(items),total,time.time()))
     return jsonify(ok=True,order_id=cur.lastrowid,total=total,simulation=True)
 
 @app.get('/my-orders')
